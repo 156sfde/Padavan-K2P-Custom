@@ -73,6 +73,12 @@ jobs:
         grep -q '^SRC_NAME = ZeroTierOne-1.10.6' Makefile || { echo "ZeroTier 版本替换失败"; exit 1; }
         grep '^SRC_NAME' Makefile
         echo "ZeroTier 已切换为 1.10.6（原 1.10.2）"
+        # 启用上游已准备好的 0010 补丁：修复 inja.hpp 在旧 uClibc 工具链下 std::round 缺失
+        test -f 0010-fix-inja-std-round.patch || { echo "缺少 0010-fix-inja-std-round.patch"; exit 1; }
+        sed -i 's|#patch -d $(SRC_NAME) -p1 -i ../0010-fix-inja-std-round.patch|patch -d $(SRC_NAME) -p1 -i ../0010-fix-inja-std-round.patch|' Makefile
+        grep -q '^[[:space:]]*patch -d .*0010-fix-inja-std-round.patch' Makefile || { echo "0010 补丁未能启用"; exit 1; }
+        grep -n '0010-fix-inja-std-round.patch' Makefile
+        echo "已启用 0010 补丁（修复 inja std::round）"
 
     - name: 加载自定义配置
       run: |
