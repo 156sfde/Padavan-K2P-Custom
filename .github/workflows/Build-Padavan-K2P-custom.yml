@@ -65,6 +65,15 @@ jobs:
         git apply /tmp/k2p-custom.patch
         echo "补丁应用成功"
 
+    - name: 升级内置 ZeroTier 至 1.10.6
+      run: |
+        cd rt-n56u/trunk/user/zerotier
+        test -f ZeroTierOne-1.10.6.tar.gz || { echo "缺少 ZeroTierOne-1.10.6.tar.gz 源码包"; exit 1; }
+        sed -i 's/^SRC_NAME = ZeroTierOne-.*/SRC_NAME = ZeroTierOne-1.10.6/' Makefile
+        grep -q '^SRC_NAME = ZeroTierOne-1.10.6' Makefile || { echo "ZeroTier 版本替换失败"; exit 1; }
+        grep '^SRC_NAME' Makefile
+        echo "ZeroTier 已切换为 1.10.6（原 1.10.2）"
+
     - name: 加载自定义配置
       run: |
         cd rt-n56u/trunk
@@ -81,33 +90,52 @@ jobs:
         sed -i 's/CONFIG_FIRMWARE_INCLUDE_NJIT_CLIENT=y/CONFIG_FIRMWARE_INCLUDE_NJIT_CLIENT=n/g' .config
         sed -i 's/CONFIG_FIRMWARE_INCLUDE_OPENSSL_EXE=n/CONFIG_FIRMWARE_INCLUDE_OPENSSL_EXE=y/g' .config
 
+        # 清理模板中出现的可调组件配置行（下面按精简需求重新设定）
         sed -i '/CONFIG_FIRMWARE_INCLUDE_TRANSMISSION/d' .config
-        sed -i '/CONFIG_FIRMWARE_INCLUDE_TRANSMISSION_WEB_CONTROL/d' .config
         sed -i '/CONFIG_FIRMWARE_INCLUDE_ARIA/d' .config
-        sed -i '/CONFIG_FIRMWARE_INCLUDE_ARIA_WEB_CONTROL/d' .config
         sed -i '/CONFIG_FIRMWARE_INCLUDE_ZEROTIER/d' .config
         sed -i '/CONFIG_FIRMWARE_INCLUDE_FRPC/d' .config
+        sed -i '/CONFIG_FIRMWARE_INCLUDE_FRPS/d' .config
+        sed -i '/CONFIG_FIRMWARE_INCLUDE_NPC/d' .config
         sed -i '/CONFIG_FIRMWARE_INCLUDE_ALIDDNS/d' .config
         sed -i '/CONFIG_FIRMWARE_INCLUDE_SHADOWSOCKS/d' .config
         sed -i '/CONFIG_FIRMWARE_INCLUDE_V2RAY/d' .config
         sed -i '/CONFIG_FIRMWARE_INCLUDE_XRAY/d' .config
         sed -i '/CONFIG_FIRMWARE_INCLUDE_TROJAN/d' .config
         sed -i '/CONFIG_FIRMWARE_INCLUDE_SSOBFS/d' .config
+        sed -i '/CONFIG_FIRMWARE_INCLUDE_SSSERVER/d' .config
         sed -i '/CONFIG_FIRMWARE_INCLUDE_SOFTETHERVPN_SERVER/d' .config
         sed -i '/CONFIG_FIRMWARE_INCLUDE_SOFTETHERVPN_CLIENT/d' .config
         sed -i '/CONFIG_FIRMWARE_INCLUDE_SOFTETHERVPN_CMD/d' .config
-        sed -i '/CONFIG_FIRMWARE_INCLUDE_NPC/d' .config
         sed -i '/CONFIG_FIRMWARE_WEBUI_HIDE_VPN/d' .config
         sed -i '/CONFIG_FIRMWARE_INCLUDE_OPENVPN/d' .config
 
-        echo "CONFIG_FIRMWARE_INCLUDE_NPC=y" >> .config
+        # 保留：ZeroTier 内网穿透
         echo "CONFIG_FIRMWARE_INCLUDE_ZEROTIER=y" >> .config
-        echo "CONFIG_FIRMWARE_INCLUDE_FRPC=y" >> .config
-        echo "CONFIG_FIRMWARE_INCLUDE_ALIDDNS=y" >> .config
-        echo "CONFIG_FIRMWARE_INCLUDE_SHADOWSOCKS=y" >> .config
-        #echo "CONFIG_FIRMWARE_INCLUDE_V2RAY=y" >> .config
-        #echo "CONFIG_FIRMWARE_INCLUDE_XRAY=y" >> .config
-        echo "CONFIG_FIRMWARE_INCLUDE_TROJAN=y" >> .config
+
+        # 精简移除：科学上网类（SS / V2Ray / Xray / Trojan / SS-Obfs）
+        echo "CONFIG_FIRMWARE_INCLUDE_SHADOWSOCKS=n" >> .config
+        echo "CONFIG_FIRMWARE_INCLUDE_V2RAY=n" >> .config
+        echo "CONFIG_FIRMWARE_INCLUDE_XRAY=n" >> .config
+        echo "CONFIG_FIRMWARE_INCLUDE_TROJAN=n" >> .config
+        echo "CONFIG_FIRMWARE_INCLUDE_SSOBFS=n" >> .config
+        echo "CONFIG_FIRMWARE_INCLUDE_SSSERVER=n" >> .config
+
+        # 精简移除：FRP 内网穿透（FRPC / FRPS / NPC）与 AliDDNS
+        echo "CONFIG_FIRMWARE_INCLUDE_FRPC=n" >> .config
+        echo "CONFIG_FIRMWARE_INCLUDE_FRPS=n" >> .config
+        echo "CONFIG_FIRMWARE_INCLUDE_NPC=n" >> .config
+        echo "CONFIG_FIRMWARE_INCLUDE_ALIDDNS=n" >> .config
+
+        # 确保 IPv6 开启
+        sed -i 's/^CONFIG_FIRMWARE_ENABLE_IPV6=.*/CONFIG_FIRMWARE_ENABLE_IPV6=y/' .config
+
+        # 防呆校验
+        grep -q '^CONFIG_FIRMWARE_ENABLE_IPV6=y' .config || { echo "IPv6 未开启"; exit 1; }
+        grep -q '^CONFIG_FIRMWARE_INCLUDE_ZEROTIER=y' .config || { echo "ZeroTier 未开启"; exit 1; }
+        for k in SHADOWSOCKS TROJAN V2RAY XRAY SSOBFS FRPC FRPS NPC ALIDDNS; do
+          grep -q "^CONFIG_FIRMWARE_INCLUDE_${k}=n" .config || { echo "${k} 未关闭"; exit 1; }
+        done
 
         sed -i 's/\r//' .config
 
@@ -131,6 +159,14 @@ jobs:
         tag_name: Padavan-K2P-custom_${{ env.FILE_DATE }}
         files: /workdir/images/*.trx
         body: |
-          K2P 定制固件（基于 yer2018/Padavan-K2P 最新源码）
-          - 恢复后台账号密码修改（系统管理-系统）
-          - 新增定时唤醒 WOL（系统管理-服务）
+          K2P 精简固件（基于 yer2018/Padavan-K2P 最新源码）
+          保留：
+          - 系统管理-系统：后台账号密码修改
+          - 系统管理-服务：定时唤醒 WOL（cron + ether-wake）
+          - ZeroTier 内网穿透（已升级至 1.10.6，原 1.10.2）
+          - IPv6（CONFIG_FIRMWARE_ENABLE_IPV6=y）
+          - 内部网络-LAN-DHCP 服务器：手动指定 IP 的 DHCP 列表 + 启用静态 ARP 绑定（IP-MAC 绑定）
+          移除：
+          - 科学上网类：Shadowsocks / V2Ray / Xray / Trojan / SS-Obfs
+          - 内网穿透：FRPC / FRPS / NPC
+          - AliDDNS 阿里云动态域名
